@@ -1,0 +1,57 @@
+name: fork-build
+on:
+  push:
+    branches: [fork-build]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: write
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 358
+    steps:
+      - uses: actions/checkout@v7
+      - name: Make room
+        run: |
+          df -h / /mnt || true
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache /usr/share/swift /usr/local/share/boost /usr/share/miniconda || true
+          sudo docker image prune -af >/dev/null 2>&1 || true
+          sudo fallocate -l 12G /swap2 && sudo chmod 600 /swap2 && sudo mkswap /swap2 && sudo swapon /swap2 || true
+          free -g; nproc; df -h / /mnt || true
+      - uses: actions/cache/restore@v5
+        with:
+          path: ~/bazel-disk-cache
+          key: fork-${{ matrix.image }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fork-${{ matrix.image }}-
+      - name: Build and test
+        id: t
+        run: |
+          set -o pipefail; unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK_LATEST_HOME
+          F="--disk_cache=$HOME/bazel-disk-cache --copt=-g0 --strip=always --keep_going --color=no --show_progress_rate_limit=120 --test_output=errors --verbose_failures --noshow_loading_progress"
+          N=//src/workerd/api/node/tests
+          run() { timeout 315m bazel test $F "$@"; }
+          run $N:crypto_cipher-test@ $N:crypto_cipher-test@all-compat-flags $N:crypto_cipher-test@all-autogates \
+              $N:crypto_cipher-output-encoding-legacy-test@ $N:crypto_cipher-output-encoding-legacy-test@all-compat-flags $N:crypto_cipher-output-encoding-legacy-test@all-autogates \
+              $N:string-decoder-test@ \
+              //src/workerd/io:compatibility-date-test@ //src/node/...
+      - name: Other crypto tests
+        if: success()
+        run: |
+          unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK_LATEST_HOME
+          T=$(bazel query 'filter("crypto|zlib-string|string-decoder", tests(//src/workerd/api/node/tests/...))' 2>/dev/null | tr '\n' ' ')
+          timeout 60m bazel test --disk_cache=$HOME/bazel-disk-cache --copt=-g0 --strip=always --keep_going --color=no --show_progress_rate_limit=120 --test_output=errors $T
+      - name: Trim cache
+        if: always()
+        run: |
+          find ~/bazel-disk-cache -size +100M -type f -delete || true
+          du -sh ~/bazel-disk-cache; df -h /
+      - uses: actions/cache/save@v5
+        if: always()
+        with:
+          path: ~/bazel-disk-cache
+          key: fork-${{ matrix.image }}-${{ github.run_id }}-${{ github.run_attempt }}
