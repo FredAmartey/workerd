@@ -42,14 +42,14 @@ jobs:
           unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK_LATEST_HOME
           P=src/tests/streams/piping
           sed -i 's/"pipe_to_abort_pending_read"/"no_pipe_to_abort_pending_read"/' $P/piping-cpp.wd-test src/tests/streams/xreq/xreq.wd-test
-          bazel test --disk_cache=$HOME/bazel-disk-cache --copt=-g0 --strip=always --keep_going --color=no --test_output=errors //$P:piping-cpp@ //src/tests/streams/xreq:xreq@ 2>&1 | grep -E 'FAIL|PASS|Error|expected|Expected' | head -80
+          bazel test --disk_cache=$HOME/bazel-disk-cache --copt=-g0 --strip=always --keep_going --color=no --test_output=errors //$P:piping-cpp@ //src/tests/streams/xreq:xreq@ 2>&1 | grep -E 'FAIL|PASS|Error|expected|Expected|Executed' | head -200
           git checkout $P src/tests/streams/xreq
       - name: Red without the pipe id check
         if: steps.t.outcome == 'success' && endsWith(matrix.image, 'arm')
         run: |
           unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK_LATEST_HOME
           sed -i 's/if (locked.id == id) return locked;/return locked;/' src/workerd/api/streams/standard.c++; git diff --stat
-          bazel test --copt=-g0 --strip=always --keep_going --color=no --test_output=errors //src/tests/streams/piping:piping-cpp@ 2>&1 | grep -E 'FAIL|PASS|Error|expected|Expected' | head -60
+          bazel test --disk_cache=$HOME/bazel-disk-cache --copt=-g0 --strip=always --keep_going --color=no --test_output=errors //src/tests/streams/piping:piping-cpp@ 2>&1 | grep -E 'FAIL|PASS|Error|expected|Expected|Executed' | head -200
           git checkout src
       - name: Trim cache
         if: always()

@@ -143,6 +143,9 @@ pub struct RunOptions {
     /// deployment, and retain lazy isolate compilation and memory-scaled LRU eviction on the
     /// single serving loop.
     pub lazy_single_thread: bool,
+    /// `--python-save-snapshot` or `--python-save-baseline-snapshot`, when set (refused under
+    /// `--multithreaded`).
+    pub python_save_snapshot_flag: Option<&'static str>,
 }
 
 /// The control channel (`--control-fd`), written line by line; a failed write is logged. The
@@ -232,6 +235,10 @@ fn check_multithread(
     }
     if options.inspector.is_some() {
         report.error("--multithreaded cannot be used with --inspector-addr.");
+        return Ok(true);
+    }
+    if let Some(flag) = options.python_save_snapshot_flag {
+        report.error(format!("--multithreaded cannot be used with {flag}."));
         return Ok(true);
     }
     refuse_obstacles(factory, config, report)?;
@@ -377,15 +384,17 @@ async fn bind_cluster(
     cluster::bind(conf, address, advertise).await.map(Some)
 }
 
-/// Runs this instance's part in the cluster: the peer port, the peer listing, and compaction. They
-/// run for the life of the process, as does the lease, which the lease thread keeps from `join` on;
-/// a lease the instance cannot keep ends it (`ClusterNode::new`).
+/// Runs this instance's part in the cluster: schedules publication of its configured namespaces
+/// on the lease thread, then starts the peer port, peer listing, compaction, and alarm adoption.
+/// They run for the life of the process, as does the lease, which the lease thread keeps from
+/// `join` on; a lease the instance cannot keep ends it (`ClusterNode::new`).
 fn start_cluster(
     factory: &Rc<Factory>,
     node: &Rc<ClusterNode>,
     listener: tokio::net::TcpListener,
     control: &mut Control,
 ) -> Result<()> {
+    node.publish_namespaces();
     control.listen_cluster(&listener)?;
     factory.spawn_detached(cluster::serve(listener, Rc::clone(node)));
     let cluster = Rc::clone(&node.cluster);
