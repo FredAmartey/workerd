@@ -60,7 +60,6 @@ import {
   ERR_INVALID_ARG_TYPE,
   ERR_INVALID_ARG_VALUE,
   ERR_MISSING_ARGS,
-  ERR_UNKNOWN_ENCODING,
 } from 'node-internal:internal_errors';
 
 import {
@@ -75,16 +74,7 @@ import {
 
 import { Buffer } from 'node-internal:internal_buffer';
 
-import { StringDecoder } from 'node-internal:internal_stringdecoder';
-
-import { normalizeEncoding } from 'node-internal:internal_utils';
-
 import { viewSharedArrayBuffer } from 'node-internal:crypto_util';
-
-// Without the flag, each update() and final() call encodes its own bytes
-// separately, which splits base64 groups and multi-byte characters.
-const statefulOutputEncoding =
-  !!Cloudflare.compatibilityFlags['node_cipher_output_encoding_standard'];
 
 export interface AADOptions {
   plaintextLength?: number;
@@ -92,7 +82,6 @@ export interface AADOptions {
 }
 
 const kHandle = Symbol('kHandle');
-const kDecoder = Symbol('kDecoder');
 
 const CipherMode: CipherMode = {
   CIPHER: 0,
@@ -101,7 +90,6 @@ const CipherMode: CipherMode = {
 
 export interface Cipheriv extends Transform {
   [kHandle]: CipherHandle | AeadHandle;
-  [kDecoder]?: StringDecoder | undefined;
   update(
     data: string | ArrayBuffer | ArrayBufferView,
     inputEncoding?: string,
@@ -118,7 +106,6 @@ export interface Cipheriv extends Transform {
 
 export interface Decipheriv extends Transform {
   [kHandle]: CipherHandle | AeadHandle;
-  [kDecoder]?: StringDecoder | undefined;
   update(
     data: string | ArrayBuffer | ArrayBufferView,
     inputEncoding?: string,
@@ -182,46 +169,6 @@ function getIv(
     ['string', 'Buffer', 'TypedArray', 'DataView', 'null'],
     iv
   );
-}
-
-// Like Node.js, keeps one decoder per instance for string output, so bytes that
-// end partway through a base64 group or a character come out with the next call.
-function getDecoder(
-  self: Cipheriv | Decipheriv,
-  outputEncoding: string
-): StringDecoder {
-  const encoding = normalizeEncoding(outputEncoding);
-  if (encoding === undefined) {
-    throw new ERR_UNKNOWN_ENCODING(outputEncoding);
-  }
-  const decoder = (self[kDecoder] ??= new StringDecoder(outputEncoding));
-  if (encoding !== normalizeEncoding(decoder.encoding)) {
-    throw new ERR_INVALID_ARG_VALUE(
-      'outputEncoding',
-      outputEncoding,
-      `cannot be changed from '${decoder.encoding}'`
-    );
-  }
-  return decoder;
-}
-
-function encodeOutput(
-  self: Cipheriv | Decipheriv,
-  bytes: ArrayBuffer,
-  outputEncoding: string | undefined,
-  final: boolean
-): string | Buffer {
-  const output = Buffer.from(bytes);
-  if (!statefulOutputEncoding) {
-    return outputEncoding === undefined
-      ? output
-      : output.toString(outputEncoding);
-  }
-  if (!outputEncoding || outputEncoding === 'buffer') {
-    return output;
-  }
-  const decoder = getDecoder(self, outputEncoding);
-  return final ? decoder.end(output) : decoder.write(output);
 }
 
 export const Cipheriv = function (
@@ -292,7 +239,11 @@ Cipheriv.prototype.update = function (
     );
   }
 
-  return encodeOutput(this, ret, outputEncoding, false);
+  if (outputEncoding === undefined) {
+    return Buffer.from(ret);
+  }
+
+  return Buffer.from(ret).toString(outputEncoding);
 };
 
 // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
@@ -300,7 +251,11 @@ Cipheriv.prototype.final = function (
   this: Cipheriv,
   outputEncoding?: string
 ): string | Buffer {
-  return encodeOutput(this, this[kHandle].final(), outputEncoding, true);
+  const ret = this[kHandle].final();
+  if (outputEncoding === undefined) {
+    return Buffer.from(ret);
+  }
+  return Buffer.from(ret).toString(outputEncoding);
 };
 
 // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
@@ -435,7 +390,11 @@ Decipheriv.prototype.update = function (
     );
   }
 
-  return encodeOutput(this, ret, outputEncoding, false);
+  if (outputEncoding === undefined) {
+    return Buffer.from(ret);
+  }
+
+  return Buffer.from(ret).toString(outputEncoding);
 };
 
 // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
@@ -443,7 +402,11 @@ Decipheriv.prototype.final = function (
   this: Decipheriv,
   outputEncoding?: string
 ): string | Buffer {
-  return encodeOutput(this, this[kHandle].final(), outputEncoding, true);
+  const ret = this[kHandle].final();
+  if (outputEncoding === undefined) {
+    return Buffer.from(ret);
+  }
+  return Buffer.from(ret).toString(outputEncoding);
 };
 
 // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
