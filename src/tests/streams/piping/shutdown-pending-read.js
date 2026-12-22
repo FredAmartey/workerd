@@ -245,13 +245,15 @@ export const lateChunkAfterIdleAbortFromNative = {
       usingTsImpl ? 'rejected' : 'pending'
     );
     strictEqual(source.stream.locked, !usingTsImpl);
-    source.enqueue(new Uint8Array([1])).catch(() => {});
+    const writes = [1, 2].map((n) => source.enqueue(new Uint8Array([n])));
     const outcome = await outcomeOf(pipeP);
     strictEqual(outcome.state, 'rejected');
     strictEqual(outcome.reason, reason);
     deepStrictEqual(sink.wrote, []);
-    const remaining = usingTsImpl ? [new Uint8Array([1])] : [];
-    deepStrictEqual(await readValues(source.stream, 1), remaining);
+    const next = new Uint8Array([usingTsImpl ? 1 : 2]);
+    deepStrictEqual(await readValues(source.stream, 1), [next]);
+    await source.stream.cancel();
+    await Promise.allSettled(writes);
   },
 };
 
