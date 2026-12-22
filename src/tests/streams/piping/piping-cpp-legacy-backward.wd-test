@@ -26,6 +26,7 @@ const unitTests :Workerd.Config = (
           "set_tostring_tag",
           "fixup-transform-stream-backpressure",
           "writable_stream_spec_compliant_writer",
+          "pipe_to_abort_pending_read",
         ],
         bindings = [
           (name = "USING_TS_IMPL", json = "false"),

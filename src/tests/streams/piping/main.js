@@ -103,7 +103,11 @@ export {
 export {
   lateChunkDuringShutdownWait,
   lateChunkInAbortTurnIsLost,
+  idleAbortEndsPipe,
   lateChunkAfterIdleAbort,
+  lateChunkAfterIdleAbortToNative,
+  lateChunkAfterIdleAbortFromNative,
+  abortedReadDoesNotReachNextPipe,
 } from 'shutdown-pending-read';
 
 export {

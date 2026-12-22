@@ -287,11 +287,10 @@ export const teeReleasedPendingRead = {
   },
 };
 
-// DIVERGENCE: pipeTo() from an autoAllocateChunkSize branch, aborted with
-// preventCancel while its read is pending. TypeScript settles the pipe,
-// and the branch's next reader receives the next chunk. C++ keeps the
-// pipe pending until a chunk arrives, which the aborted pipe's read then
-// consumes and drops; asserted up to the pending pipe (bounded).
+// pipeTo() from an autoAllocateChunkSize branch, aborted with
+// preventCancel while its read is pending: the pipe settles, and the
+// branch's next reader receives the next chunk (parity; C++ needs
+// pipe_to_abort_pending_read).
 export const teePipeAbortReleasesPendingRead = {
   async test() {
     let controller;
@@ -317,12 +316,6 @@ export const teePipeAbortReleasesPendingRead = {
       ),
       scheduler.wait(50).then(() => 'pending'),
     ]);
-    if (!usingTsImpl) {
-      strictEqual(outcome, 'pending');
-      controller.error(new Error('cleanup'));
-      await pipe.catch(() => {});
-      return;
-    }
     strictEqual(outcome, 'rejected');
     const read = a.getReader().read();
     controller.enqueue(new Uint8Array([1, 2, 3]));

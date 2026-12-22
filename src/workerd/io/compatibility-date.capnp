@@ -2020,4 +2020,18 @@ struct CompatibilityFlags @0x8f8c1b68151b6cef {
   # Makes `WebSocket.send()` convert a string message to a USVString, as the WHATWG WebSockets spec
   # requires, so each unpaired surrogate is sent as U+FFFD. Without the flag an unpaired surrogate
   # is sent as its WTF-8 bytes, which makes the text frame invalid UTF-8.
+
+  pipeToAbortPendingRead @222 :Bool
+      $compatEnableFlag("pipe_to_abort_pending_read")
+      $compatDisableFlag("no_pipe_to_abort_pending_read")
+      $compatEnableDate("2027-02-02");
+  # Aborting the signal passed to pipeTo() or pipeThrough() ends a pipe that is waiting for its
+  # source to produce data: the source is canceled, the destination is aborted, both are unlocked
+  # and the pipe promise rejects, as the Streams spec requires. Previously, the pipe only noticed
+  # the signal once the source produced a chunk, closed or errored, so the abort of a pipe from an
+  # idle source did nothing and left both streams locked.
+  #
+  # With preventCancel, the next chunk stays in a JavaScript-backed source instead of being dropped.
+  # A native source, such as a request body, can't give up a read without erroring, so with
+  # preventCancel a pipe from one to a JavaScript-backed destination still waits for that read.
 }

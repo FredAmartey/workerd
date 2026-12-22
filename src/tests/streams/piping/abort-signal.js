@@ -49,11 +49,9 @@ export const stopImmediatePropagationDoesNotBlockAbort = {
     const ac = new AbortController();
     const reason = new Error('boom');
     ac.signal.addEventListener('abort', (e) => e.stopImmediatePropagation());
-    const { rs, ws, rc, pipe } = recordingPipe(ac.signal);
+    const { rs, ws, pipe } = recordingPipe(ac.signal);
     await scheduler.wait(0);
     ac.abort(reason);
-    // The C++ pipe notices the abort on its next step.
-    rc.enqueue('a');
     const outcome = await Promise.race([
       pipe.then(
         () => 'fulfilled',

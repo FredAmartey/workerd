@@ -97,6 +97,8 @@ class ReadableLockImpl {
   }
 
  private:
+  static void cancelPendingReads(jsg::Lock& js, Controller& self, jsg::JsValue reason);
+
   class PipeLocked final: public PipeController {
    public:
     static constexpr kj::StringPtr NAME KJ_UNUSED = "pipe-locked"_kj;
@@ -124,6 +126,8 @@ class ReadableLockImpl {
     kj::Maybe<kj::Promise<void>> tryPumpTo(kj::Ptr<WritableStreamSink> sink, bool end) override;
 
     jsg::Promise<ReadResult> read(jsg::Lock& js) override;
+
+    bool tryCancelRead(jsg::Lock& js) override;
 
     kj::Ptr<PipeController> getPtr() override {
       return addPtrToThis();
@@ -169,7 +173,8 @@ class WritableLockImpl {
 
   void visitForGc(jsg::GcVisitor& visitor);
 
-  bool pipeLock(WritableStream& owner,
+  // Returns the new pipe's id, or kj::none if the stream is already locked.
+  kj::Maybe<uint64_t> pipeLock(WritableStream& owner,
       jsg::Ref<ReadableStream> source,
       PipeToOptions& options,
       jsg::Promise<void>::Resolver resolver);
@@ -205,6 +210,16 @@ class WritableLockImpl {
     // something outside the loop ends the pipe (the destination erroring or closing), shutDown()
     // settles it directly: the loop may be waiting on a read that never completes.
     jsg::Promise<void>::Resolver resolver;
+
+    // A read can outlive its pipe. Its continuation uses this to tell that pipe from a later one to
+    // the same destination.
+    uint64_t id;
+
+    // True while the pipe loop waits on a read from the source.
+    bool reading = false;
+
+    // Keeps abortPendingRead() registered with maybeSignal.
+    kj::Own<void> abortRegistration{};
 
     kj::Maybe<jsg::Promise<void>> checkSignal(jsg::Lock& js, Controller& self);
 
@@ -277,9 +292,11 @@ class WritableLockImpl {
   using LockState = StateMachine<Unlocked, Locked, WriterLocked, PipeLocked>;
   LockState state = LockState::template create<Unlocked>();
 
-  inline kj::Maybe<PipeLocked&> tryGetPipe() {
+  uint64_t nextPipeId = 0;
+
+  inline kj::Maybe<PipeLocked&> tryGetPipe(uint64_t id) {
     KJ_IF_SOME(locked, state.template tryGetUnsafe<PipeLocked>()) {
-      return locked;
+      if (locked.id == id) return locked;
     }
     return kj::none;
   }
@@ -288,6 +305,22 @@ class WritableLockImpl {
 };
 
 // ======================================================================================
+
+template <typename Controller>
+void ReadableLockImpl<Controller>::cancelPendingReads(
+    jsg::Lock& js, Controller& self, jsg::JsValue reason) {
+  KJ_SWITCH_ONEOF(self.state) {
+    KJ_CASE_ONEOF(initial, typename Controller::Initial) {}
+    KJ_CASE_ONEOF(closed, StreamStates::Closed) {}
+    KJ_CASE_ONEOF(errored, StreamStates::Errored) {}
+    KJ_CASE_ONEOF(consumer, jsg::TracedOwn<ValueReadable>) {
+      consumer->cancelPendingReads(js, reason);
+    }
+    KJ_CASE_ONEOF(consumer, jsg::TracedOwn<ByteReadable>) {
+      consumer->cancelPendingReads(js, reason);
+    }
+  }
+}
 
 template <typename Controller>
 bool ReadableLockImpl<Controller>::lock() {
@@ -337,17 +370,7 @@ void ReadableLockImpl<Controller>::releaseReader(
       reader->release();
       state.template transitionTo<Unlocked>();
       auto reason = js.typeError("This ReadableStream reader has been released."_kj);
-      KJ_SWITCH_ONEOF(self.state) {
-        KJ_CASE_ONEOF(initial, typename Controller::Initial) {}
-        KJ_CASE_ONEOF(closed, StreamStates::Closed) {}
-        KJ_CASE_ONEOF(errored, StreamStates::Errored) {}
-        KJ_CASE_ONEOF(consumer, jsg::TracedOwn<ValueReadable>) {
-          consumer->cancelPendingReads(js, reason);
-        }
-        KJ_CASE_ONEOF(consumer, jsg::TracedOwn<ByteReadable>) {
-          consumer->cancelPendingReads(js, reason);
-        }
-      }
+      cancelPendingReads(js, self, reason);
       maybeRejectPromise<void>(js, locked.getClosedFulfiller(), reason);
     }
 
@@ -442,6 +465,12 @@ kj::Maybe<kj::Promise<void>> ReadableLockImpl<Controller>::PipeLocked::tryPumpTo
 template <typename Controller>
 jsg::Promise<ReadResult> ReadableLockImpl<Controller>::PipeLocked::read(jsg::Lock& js) {
   return KJ_ASSERT_NONNULL(inner->read(js, kj::none));
+}
+
+template <typename Controller>
+bool ReadableLockImpl<Controller>::PipeLocked::tryCancelRead(jsg::Lock& js) {
+  cancelPendingReads(js, inner.asRef(), js.typeError("This pipe has been aborted."_kj));
+  return true;
 }
 
 // ======================================================================================
@@ -542,21 +571,23 @@ void WritableLockImpl<Controller>::releaseWriter(
 }
 
 template <typename Controller>
-bool WritableLockImpl<Controller>::pipeLock(WritableStream& owner,
+kj::Maybe<uint64_t> WritableLockImpl<Controller>::pipeLock(WritableStream& owner,
     jsg::Ref<ReadableStream> source,
     PipeToOptions& options,
     jsg::Promise<void>::Resolver resolver) {
   if (isLockedToWriter()) {
-    return false;
+    return kj::none;
   }
 
   auto sourceLock = KJ_ASSERT_NONNULL(source->getController().tryPipeLock());
+  auto id = nextPipeId++;
 
   state.template transitionTo<PipeLocked>(PipeLocked{
     .readableStreamRef = kj::mv(source),
     .source = kj::mv(sourceLock),
     .maybeSignal = kj::mv(options.signal),
     .resolver = kj::mv(resolver),
+    .id = id,
     .flags =
         {
           .preventAbort = options.preventAbort.orDefault(false),
@@ -565,7 +596,7 @@ bool WritableLockImpl<Controller>::pipeLock(WritableStream& owner,
           .pipeThrough = options.pipeThrough,
         },
   });
-  return true;
+  return id;
 }
 
 template <typename Controller>
@@ -1082,7 +1113,10 @@ class WritableStreamJsController final: public WritableStreamController {
   void jsgGetMemoryInfo(jsg::MemoryTracker& info) const override;
 
  private:
-  jsg::Promise<void> pipeLoop(jsg::Lock& js);
+  jsg::Promise<void> pipeLoop(jsg::Lock& js, uint64_t pipeId);
+
+  // Ends the pipe, whose signal has aborted, if its loop is waiting on a read.
+  void abortPendingRead(jsg::Lock& js, uint64_t pipeId);
 
   kj::Weak<WritableStream> owner;
 
@@ -4384,24 +4418,49 @@ kj::Maybe<jsg::Promise<void>> WritableStreamJsController::tryPipeFrom(
   // This method will return a JavaScript promise that is resolved when the pipe operation
   // completes, or is rejected if the pipe operation is aborted or errored.
 
-  // Let's also acquire the destination pipe lock.
+  // Let's also acquire the destination pipe lock. The callers have checked that neither stream is
+  // locked.
   auto prp = js.newPromiseAndResolver<void>();
-  lock.pipeLock(owner.assertLive(), kj::mv(source), options, prp.resolver.addRef(js));
+  auto pipeId = KJ_ASSERT_NONNULL(
+      lock.pipeLock(owner.assertLive(), kj::mv(source), options, prp.resolver.addRef(js)));
+
+  if (FeatureFlags::get(js).getPipeToAbortPendingRead()) {
+    auto& pipeLock = KJ_ASSERT_NONNULL(lock.tryGetPipe(pipeId));
+    KJ_IF_SOME(signal, pipeLock.maybeSignal) {
+      auto onAbort = JSG_VISITABLE_LAMBDA(
+          (this, ref = addRef(), pipeId), (ref), (jsg::Lock& js) { abortPendingRead(js, pipeId); });
+      pipeLock.abortRegistration = onPipeAbort(js, *signal, kj::mv(onAbort));
+    }
+  }
 
   auto onSuccess = JSG_VISITABLE_LAMBDA((ref = addRef(), resolver = prp.resolver.addRef(js)),
       (ref, resolver), (jsg::Lock& js) { resolver.resolve(js); });
   auto onFailure =
       JSG_VISITABLE_LAMBDA((ref = addRef(), resolver = kj::mv(prp.resolver)), (ref, resolver),
           (jsg::Lock& js, jsg::Value reason) { resolver.reject(js, reason.getHandle(js)); });
-  pipeLoop(js).then(js, kj::mv(onSuccess), kj::mv(onFailure));
+  pipeLoop(js, pipeId).then(js, kj::mv(onSuccess), kj::mv(onFailure));
   return kj::mv(prp.promise);
 }
 
-jsg::Promise<void> WritableStreamJsController::pipeLoop(jsg::Lock& js) {
-  auto maybePipeLock = lock.tryGetPipe();
+void WritableStreamJsController::abortPendingRead(jsg::Lock& js, uint64_t pipeId) {
+  KJ_IF_SOME(pipeLock, lock.tryGetPipe(pipeId)) {
+    // Unless it is waiting on a read, the pipe loop checks the signal by itself, after the write in
+    // flight, if any, as the spec requires.
+    if (!pipeLock.reading || pipeLock.isSourceReleased()) return;
+    if (pipeLock.flags.preventCancel && !pipeLock.source->tryCancelRead(js)) return;
+    // The next iteration sees the signal and ends the pipe. The read's continuation finds the pipe
+    // gone.
+    auto resolver = pipeLock.resolver.addRef(js);
+    resolver.resolve(js, pipeLoop(js, pipeId));
+  }
+}
+
+jsg::Promise<void> WritableStreamJsController::pipeLoop(jsg::Lock& js, uint64_t pipeId) {
+  auto maybePipeLock = lock.tryGetPipe(pipeId);
   // Whatever released the lock settled the pipe; this outcome is ignored.
   if (maybePipeLock == kj::none) return js.resolvedPromise();
   auto& pipeLock = KJ_REQUIRE_NONNULL(maybePipeLock);
+  pipeLock.reading = false;
 
   auto preventAbort = pipeLock.flags.preventAbort;
   auto preventCancel = pipeLock.flags.preventCancel;
@@ -4485,11 +4544,12 @@ jsg::Promise<void> WritableStreamJsController::pipeLoop(jsg::Lock& js) {
   // source (again, depending on options). If the write operation is successful,
   // we call pipeLoop again to move on to the next iteration.
 
-  auto onSuccess = JSG_VISITABLE_LAMBDA((this, ref = addRef(), preventCancel, pipeThrough), (ref),
-      (jsg::Lock & js, ReadResult result) mutable->jsg::Promise<void> {
-        auto maybePipeLock = lock.tryGetPipe();
+  auto onSuccess = JSG_VISITABLE_LAMBDA((this, ref = addRef(), pipeId, preventCancel, pipeThrough),
+      (ref), (jsg::Lock & js, ReadResult result) mutable->jsg::Promise<void> {
+        auto maybePipeLock = lock.tryGetPipe(pipeId);
         if (maybePipeLock == kj::none) return js.resolvedPromise();
         auto& pipeLock = KJ_REQUIRE_NONNULL(maybePipeLock);
+        pipeLock.reading = false;
 
         KJ_IF_SOME(promise, pipeLock.checkSignal(js, *this)) {
           lock.releasePipeLock();
@@ -4499,19 +4559,19 @@ jsg::Promise<void> WritableStreamJsController::pipeLoop(jsg::Lock& js) {
 
         if (result.done || pipeLock.isSourceReleased()) {
           // We'll handle the close, or the released source, at the start of the next iteration.
-          return pipeLoop(js);
+          return pipeLoop(js, pipeId);
         }
 
-        auto onSuccess = JSG_VISITABLE_LAMBDA((this, ref = addRef()),(ref) ,(jsg::Lock& js) { return pipeLoop(js); } );
+        auto onSuccess = JSG_VISITABLE_LAMBDA((this, ref = addRef(), pipeId),(ref) ,(jsg::Lock& js) { return pipeLoop(js, pipeId); } );
 
-        auto onFailure = JSG_VISITABLE_LAMBDA((this, ref = addRef(), preventCancel, pipeThrough),(ref) ,(
+        auto onFailure = JSG_VISITABLE_LAMBDA((this, ref = addRef(), pipeId, preventCancel, pipeThrough),(ref) ,(
                          jsg::Lock& js, jsg::V8Ref<v8::Value> exception) mutable {
       // The write failed. We need to release the source if the pipe lock still exists.
       // The write-side pipe lock is left in place; doError() cleans it up when the
       // underlying error propagates to this controller.
       auto reason = jsg::JsValue(exception.getHandle(js));
       kj::Maybe<jsg::Promise<void>> cancel;
-      KJ_IF_SOME(pipeLock, lock.tryGetPipe()) {
+      KJ_IF_SOME(pipeLock, lock.tryGetPipe(pipeId)) {
         cancel = preventCancel ? pipeLock.releaseSource(js) : pipeLock.releaseSource(js, reason);
       } else {} // Trailing else() to squash compiler warning
       return rejectAfterCancel(js, kj::mv(cancel), reason, IsPipeThrough(pipeThrough));
@@ -4524,15 +4584,16 @@ jsg::Promise<void> WritableStreamJsController::pipeLoop(jsg::Lock& js) {
       });
 
   auto onFailure = JSG_VISITABLE_LAMBDA(
-      (this, ref = addRef()), (ref), (jsg::Lock & js, jsg::Value value) mutable {
+      (this, ref = addRef(), pipeId), (ref), (jsg::Lock & js, jsg::Value value) mutable {
         // The read failed. We will handle the error at the start of the next iteration.
-        return pipeLoop(js);
+        return pipeLoop(js, pipeId);
       });
 
   // The read can run the source's pull algorithm, and that user JS can end this pipe (e.g. by
   // erroring the destination) and drop the last reference to the source while its read is still
   // on the stack. Keep it alive until the read returns.
   auto sourceRef = pipeLock.readableStreamRef.addRef();
+  pipeLock.reading = true;
   return pipeLock.source->read(js).then(js, kj::mv(onSuccess), kj::mv(onFailure));
 }
 

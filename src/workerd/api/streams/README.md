@@ -418,8 +418,8 @@ class Entry: public kj::Refcounted {
   re-acquire.
 
 ```cpp
-auto onSuccess = [this, ref = addRef(), ...](...) mutable {
-    auto maybePipeLock = lock.tryGetPipe();
+auto onSuccess = [this, ref = addRef(), pipeId, ...](...) mutable {
+    auto maybePipeLock = lock.tryGetPipe(pipeId);  // kj::none if a later pipe holds the lock
     if (maybePipeLock == kj::none) return js.resolvedPromise();
     auto& pipeLock = KJ_REQUIRE_NONNULL(maybePipeLock);
     // Now safe to use pipeLock

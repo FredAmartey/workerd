@@ -2391,6 +2391,15 @@ jsg::Promise<void> WritableStreamInternalController::writeLoopAfterFrontOutputLo
           // from the ReadableStream, then waiting on kj::Promises to write the data. We will keep
           // reading until either the source or destination errors or until the source signals that
           // it is done.
+          if (FeatureFlags::get(js).getPipeToAbortPendingRead()) {
+            KJ_IF_SOME(signal, request->maybeSignal) {
+              request->abortRegistration = onPipeAbort(js, *signal,
+                  ioContext.addFunctor([pipeState = request->getState()](jsg::Lock& js) mutable {
+                pipeState->abortPendingRead(js);
+              }));
+            } else {
+            }  // Trailing else() to squash compiler warning
+          }
           return handlePromise(js, request->pipeLoop(js));
         }
       }));
@@ -2518,6 +2527,29 @@ bool WritableStreamInternalController::Pipe::checkSignal(jsg::Lock& js) {
     }
   }
   return false;
+}
+
+void WritableStreamInternalController::Pipe::State::abortPendingRead(jsg::Lock& js) {
+  KJ_IF_SOME(pipe, weakRef.tryGet()) {
+    // abortPendingRead() may destroy the Pipe; it must be the last use of `pipe`.
+    pipe.abortPendingRead(js);
+  }
+}
+
+void WritableStreamInternalController::Pipe::abortPendingRead(jsg::Lock& js) {
+  // Unless it is waiting on a read, the pipe loop reaches checkSignal() by itself, after the write
+  // in flight, if any, as the spec requires.
+  if (!reading) return;
+  KJ_IF_SOME(s, source) {
+    if (flags.preventCancel && !s->tryCancelRead(js)) return;
+    checkSignal(js);
+  }
+}
+
+void WritableStreamInternalController::Pipe::State::readDone() {
+  KJ_IF_SOME(pipe, weakRef.tryGet()) {
+    pipe.reading = false;
+  }
 }
 
 jsg::Promise<void> WritableStreamInternalController::Pipe::State::write(
@@ -2772,9 +2804,11 @@ jsg::Promise<void> WritableStreamInternalController::Pipe::pipeLoop(jsg::Lock& j
   auto readableRef = readable.addRef();
   auto state = getState();
   auto errorState = state.addRef();
+  reading = true;
   return source->read(js).then(js,
       ioContext.addFunctor(
           [state = kj::mv(state)](jsg::Lock& js, ReadResult result) mutable -> jsg::Promise<void> {
+    state->readDone();
     if (state->isAborted() || state->checkSignal(js) || result.done) {
       return js.resolvedPromise();
     }
@@ -2817,6 +2851,7 @@ jsg::Promise<void> WritableStreamInternalController::Pipe::pipeLoop(jsg::Lock& j
   }),
       ioContext.addFunctor([state = kj::mv(errorState)](
                                jsg::Lock& js, jsg::Value reason) mutable -> jsg::Promise<void> {
+    state->readDone();
     if (state->isAborted() || state->isSourceReleased()) {
       return js.resolvedPromise();
     }
