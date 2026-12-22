@@ -992,6 +992,11 @@ export let namedServiceBinding = {
         }
         result += dec.decode();
         assert.strictEqual(result, 'hello');
+
+        // The EOF has queued a close of the write side. close() must wait for it here too, so that
+        // `closed` resolves.
+        await socket.close();
+        await socket.closed;
       }
 
       // Exercise the write direction through a transferred socket: getEchoSocket() connects to an

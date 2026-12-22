@@ -258,6 +258,7 @@ class WritableStreamInternalController: public WritableStreamController {
   jsg::Promise<void> write(jsg::Lock& js, jsg::Optional<jsg::JsValue> value) override;
 
   jsg::Promise<void> close(jsg::Lock& js, bool markAsHandled = false) override;
+  jsg::Promise<void> closeForTeardown(jsg::Lock& js) override;
 
   jsg::Promise<void> flush(jsg::Lock& js, bool markAsHandled = false) override;
 
@@ -393,6 +394,9 @@ class WritableStreamInternalController: public WritableStreamController {
   // WritableStream is closed.
   kj::Maybe<jsg::Promise<void>> maybeClosureWaitable;
   bool waitingOnClosureWritableAlready = false;
+
+  // The promise of the queued close, kept so that closeForTeardown() can await it.
+  kj::Maybe<jsg::Promise<void>> maybeClosePromise;
 
   // Used by Sockets code to signal to the WritableStream that it should error when written to
   // because the socket is currently being closed.

@@ -30,11 +30,11 @@ the public constructors, but do not depend on the flag exposing those constructo
 Their legacy setup stays private to the legacy stream classes and the unified abstractions.
 Their TypeScript setup uses private bootstrap factories with branded source and sink records.
 
-Owner teardown uses `JsWritableStream::forceClose()` for value streams. It joins an
-already queued close and waits for pending writes before releasing the underlying
-connection. A closed-or-closing state query alone does not establish that writes
-have drained. Teardown preserves the stored write error in every compatibility mode.
-Public `writer.close()` still rejects repeated close requests.
+Owner teardown uses `JsWritableStream::forceClose()`. It joins an already queued
+close and waits for pending writes before releasing the underlying connection. A
+closed-or-closing state query alone does not establish that writes have drained.
+Teardown preserves the stored write error in every compatibility mode. Public
+`writer.close()` still rejects repeated close requests.
 
 ## Standard ReadableStream
 

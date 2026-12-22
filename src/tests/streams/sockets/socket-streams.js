@@ -693,8 +693,7 @@ export const largeEchoVolume = {
 // socket to an outbound one; once the pipes settle it closes both. Under the
 // C++ implementation the pipe's close of the writable may still be queued at
 // that point (pipeTo resolves before it completes; TypeScript resolves after),
-// and socket.close() aborts it. Whatever a later writer's closed promise then
-// reports must be a real error, never undefined.
+// and socket.close() waits for it, so a later writer's closed promise resolves.
 export default {
   // /failing: a body that delivers one chunk and then errors, for the
   // native pipes whose source fails.
@@ -744,7 +743,7 @@ export default {
       outcome.pipes = pipes.map((r) => r.status);
       const closes = await Promise.allSettled([socket.close(), target.close()]);
       outcome.closes = closes.map((r) => r.status);
-      outcome.abortReasons = [];
+      outcome.writersClosed = [];
       for (const s of [socket, target]) {
         let writer;
         try {
@@ -753,7 +752,7 @@ export default {
           // Still locked to the pipe (TypeScript); nothing to observe.
           continue;
         }
-        outcome.abortReasons.push(
+        outcome.writersClosed.push(
           await writer.closed.then(
             () => 'resolved',
             (e) => e
@@ -792,12 +791,8 @@ export const closeWithPipeCloseInFlight = {
     deepStrictEqual(outcome.pipes, ['fulfilled', 'fulfilled']);
     deepStrictEqual(outcome.closes, ['fulfilled', 'fulfilled']);
     strictEqual(outcome.closed, 'resolved');
-    for (const reason of outcome.abortReasons) {
-      // Resolved when the queued close completed before the abort took effect
-      // (compat dates before internal_writable_stream_abort_clears_queue).
-      if (reason === 'resolved') continue;
-      ok(reason instanceof TypeError, String(reason));
-      strictEqual(reason.message, 'This socket has been closed.');
+    for (const writerClosed of outcome.writersClosed) {
+      strictEqual(writerClosed, 'resolved');
     }
   },
 };

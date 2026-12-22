@@ -1428,14 +1428,16 @@ jsg::Promise<void> Socket::close(jsg::Lock& js) {
     if (!self->writable.isClosedOrClosing(js)) {
       return self->writable.forceFlush(js);
     } else {
-      return js.resolvedPromise();
+      // JavaScript or the peer's EOF (see maybeCloseWriteSide()) has already queued a close. Wait
+      // for it like the flush: aborting it below would drop the writes queued ahead of it.
+      return self->writable.forceClose(js);
     }
   })
       .then(js,
           [self = JSG_THIS, cancelPromise = kj::mv(cancelPromise)](jsg::Lock& js) mutable {
-    // Forcibly abort the writable stream. Operations still queued on it (a pipe's pending
-    // close, for instance) are rejected with this reason, so it must be a real error rather
-    // than the undefined that a reasonless abort() produces.
+    // Forcibly abort the writable stream. Operations still queued on it are rejected with this
+    // reason, so it must be a real error rather than the undefined that a reasonless abort()
+    // produces.
     auto reason = js.typeError("This socket has been closed."_kj);
     if (self->protocol == SocketProtocol::UDP) {
       cancelPromise = self->readable.forceCancel(js, reason);
