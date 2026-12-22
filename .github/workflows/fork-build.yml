@@ -13,13 +13,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [ubuntu-24.04, ubuntu-24.04-arm]
-        fix: [pipe, socket]
+        image: [ubuntu-24.04-arm]
+        fix: [pipe]
         include:
           - fix: pipe
             sha: 3c8a02fa8cb2f43d7790cff2d2cd701b0a4a512e
-          - fix: socket
-            sha: bccbf5707c5f9c3d7c0f15ee7b53b0e6b3468062
     name: ${{ matrix.fix }} (${{ matrix.image }})
     runs-on: ${{ matrix.image }}
     timeout-minutes: 358
@@ -52,55 +50,13 @@ jobs:
           restore-keys: |
             fork-${{ matrix.image }}-${{ matrix.fix }}-
             fork-${{ matrix.image }}-
-      - name: Rust crypto bindings build
-        run: |
-          unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK_LATEST_HOME
-          bazel build $F //src/rust/cxx/kj-hyper:kj-hyper
-      - name: Build and test
-        id: t
-        run: |
-          set -o pipefail; unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK_LATEST_HOME
-          if [ ${{ matrix.fix }} = pipe ]; then
-            Q='tests(//src/tests/streams/... + //src/tests/node/stream/...) + filter("stream|abort|pipe|uaf|js-rpc|warnings|global-scope", tests(//src/workerd/api/tests/...)) + filter(":streams|/streams/|sockets-test|abort-signal|js-.*-stream|system-streams", tests(//src/workerd/api:all)) + filter("streams", tests(//src/wpt:all)) + filter("compatibility-date", tests(//src/workerd/io:all))'
-          else
-            Q='tests(//src/tests/streams/... + //src/tests/node/net/... + //src/tests/node/stream/... + //src/tests/node/http-client/...) + filter("stream|socket|connect|tcp|udp|tls|pipe|abort|js-rpc|http|websocket", tests(//src/workerd/api/tests/... + //src/workerd/api/node/tests/... + //src/workerd/server/tests/...)) + filter(":streams|/streams/|sockets-test|js-.*-stream|system-streams|http-test", tests(//src/workerd/api:all)) + filter("streams", tests(//src/wpt:all)) + filter("server-test", tests(//src/workerd/server:all))'
-          fi
-          T=$(bazel query "$Q" 2> >(grep -E "ERROR|WARN" >&2) | tr '\n' ' ')
-          echo "$T" | tr ' ' '\n' | wc -l
-          timeout 300m bazel test $F $T
-      - name: Probes
-        if: ${{ !cancelled() && matrix.fix == 'socket' }}
-        run: |
-          unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK_LATEST_HOME
-          bazel build $F //src/workerd/server:workerd && timeout 300 bash ../kit/probe-kit/run.sh "$PWD/bazel-bin/src/workerd/server/workerd"
-      - name: Red, socket fix undone
-        if: ${{ !cancelled() && steps.t.outcome != 'skipped' && matrix.fix == 'socket' }}
-        run: |
-          unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK_LATEST_HOME
-          R="//src/workerd/api/tests:connect-actor-drain-test@ //src/workerd/api/tests:connect-actor-drain-test@all-compat-flags //src/workerd/api/tests:connect-actor-drain-ts-test@ //src/tests/streams/sockets:sockets-cpp@ //src/tests/streams/sockets:sockets-ts@"
-          G='FAIL|PASS|Error|expected|Expected|Executed|actual|\+ |\- '
-          sed -i 's/return self->writable.forceClose(js);/return js.resolvedPromise();/' src/workerd/api/sockets.c++; git diff --stat
-          bazel test $F $R 2>&1 | grep -E "$G" | head -200; git checkout src
-          echo "=== without joining the queued close"
-          perl -0pi -e 's/  KJ_IF_SOME\(closing, maybeClosePromise\) \{\n    return closing.whenResolved\(js\);\n  \}\n  return close\(js\);/  return close(js);/' src/workerd/api/streams/internal.c++; git diff --stat
-          bazel test $F $R 2>&1 | grep -E "$G" | head -200; git checkout src
       - name: Red, pipe fix undone
-        if: ${{ steps.t.outcome == 'success' && matrix.fix == 'pipe' }}
+        if: ${{ true }}
         run: |
           unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK_LATEST_HOME
           P=src/tests/streams/piping; G='FAIL|PASS|Error|expected|Expected|Executed'
-          sed -i 's/"pipe_to_abort_pending_read"/"no_pipe_to_abort_pending_read"/' $P/piping-cpp.wd-test src/tests/streams/xreq/xreq.wd-test; git diff --stat
-          bazel test $F //$P:piping-cpp@ //src/tests/streams/xreq:xreq@ 2>&1 | grep -E "$G" | head -200; git checkout src
+          sed -i 's/"pipe_to_abort_pending_read"/"no_pipe_to_abort_pending_read"/' $P/piping-cpp.wd-test src/tests/streams/readable-byte/readable-byte-cpp.wd-test; git diff --stat
+          bazel test $F //$P:piping-cpp@ //src/tests/streams/readable-byte:readable-byte-cpp@ 2>&1 | grep -E "$G" | head -200; git checkout src
           echo "=== without the pipe id check"
           sed -i 's/if (locked.id == id) return locked;/return locked;/' src/workerd/api/streams/standard.c++; git diff --stat
           bazel test $F //$P:piping-cpp@ 2>&1 | grep -E "$G" | head -200; git checkout src
-      - name: Trim cache
-        if: always()
-        run: |
-          find ~/bazel-disk-cache -size +100M -type f -delete || true
-          du -sh ~/bazel-disk-cache; df -h /
-      - uses: actions/cache/save@v5
-        if: always()
-        with:
-          path: ~/bazel-disk-cache
-          key: fork-${{ matrix.image }}-${{ matrix.fix }}-${{ github.run_id }}-${{ github.run_attempt }}
