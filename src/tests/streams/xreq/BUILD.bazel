@@ -1,0 +1,9 @@
+load("//:build/wd_test.bzl", "wd_test")
+
+wd_test(
+    size = "large",
+    src = "xreq.wd-test",
+    data = ["xreq.js"],
+    generate_all_autogates_variant = False,
+    generate_all_compat_flags_variant = False,
+)

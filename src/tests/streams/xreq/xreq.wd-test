@@ -1,0 +1,20 @@
+using Workerd = import "/workerd/workerd.capnp";
+
+const unitTests :Workerd.Config = (
+  services = [
+    ( name = "xreq",
+      worker = (
+        modules = [ (name = "main", esModule = embed "xreq.js") ],
+        compatibilityFlags = [
+          "nodejs_compat",
+          "streams_enable_constructors",
+          "transformstream_enable_standard_constructor",
+          "handle_cross_request_promise_resolution",
+          "pipe_to_backward_propagation",
+          "pipe_to_abort_pending_read",
+        ],
+        bindings = [ (name = "SELF", service = "xreq") ],
+      )
+    ),
+  ],
+);

@@ -33,18 +33,24 @@ jobs:
         run: |
           set -o pipefail; unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK_LATEST_HOME
           F="--disk_cache=$HOME/bazel-disk-cache --copt=-g0 --strip=always --keep_going --color=no --show_progress_rate_limit=120 --test_output=errors --verbose_failures --noshow_loading_progress"
-          N=//src/workerd/api/node/tests
-          run() { timeout 315m bazel test $F "$@"; }
-          run $N:crypto_cipher-test@ $N:crypto_cipher-test@all-compat-flags $N:crypto_cipher-test@all-autogates \
-              $N:crypto_cipher-output-encoding-legacy-test@ $N:crypto_cipher-output-encoding-legacy-test@all-compat-flags $N:crypto_cipher-output-encoding-legacy-test@all-autogates \
-              $N:string-decoder-test@ \
-              //src/workerd/io:compatibility-date-test@ //src/node/...
-      - name: Other crypto tests
-        if: success()
+          T=$(bazel query 'tests(//src/tests/streams/... + //src/tests/node/stream/...) + filter("stream|abort|pipe|uaf|js-rpc|warnings|global-scope", tests(//src/workerd/api/tests/...)) + filter(":streams|/streams/|sockets-test|abort-signal|js-.*-stream|system-streams", tests(//src/workerd/api:all)) + filter("streams", tests(//src/wpt:all)) + filter("compatibility-date", tests(//src/workerd/io:all))' 2>/dev/null | tr '\n' ' ')
+          echo "$T" | tr ' ' '\n' | wc -l
+          timeout 315m bazel test $F $T
+      - name: Red with the flag off
+        if: steps.t.outcome == 'success' && endsWith(matrix.image, 'arm')
         run: |
           unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK_LATEST_HOME
-          T=$(bazel query 'filter("crypto|zlib-string|string-decoder", tests(//src/workerd/api/node/tests/...))' 2>/dev/null | tr '\n' ' ')
-          timeout 60m bazel test --disk_cache=$HOME/bazel-disk-cache --copt=-g0 --strip=always --keep_going --color=no --show_progress_rate_limit=120 --test_output=errors $T
+          P=src/tests/streams/piping
+          sed -i 's/"pipe_to_abort_pending_read"/"no_pipe_to_abort_pending_read"/' $P/piping-cpp.wd-test src/tests/streams/xreq/xreq.wd-test
+          bazel test --disk_cache=$HOME/bazel-disk-cache --copt=-g0 --strip=always --keep_going --color=no --test_output=errors //$P:piping-cpp@ //src/tests/streams/xreq:xreq@ 2>&1 | grep -E 'FAIL|PASS|Error|expected|Expected' | head -80
+          git checkout $P src/tests/streams/xreq
+      - name: Red without the pipe id check
+        if: steps.t.outcome == 'success' && endsWith(matrix.image, 'arm')
+        run: |
+          unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK_LATEST_HOME
+          sed -i 's/if (locked.id == id) return locked;/return locked;/' src/workerd/api/streams/standard.c++; git diff --stat
+          bazel test --copt=-g0 --strip=always --keep_going --color=no --test_output=errors //src/tests/streams/piping:piping-cpp@ 2>&1 | grep -E 'FAIL|PASS|Error|expected|Expected' | head -60
+          git checkout src
       - name: Trim cache
         if: always()
         run: |
