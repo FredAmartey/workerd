@@ -14,10 +14,12 @@ jobs:
       fail-fast: false
       matrix:
         image: [ubuntu-24.04-arm]
-        fix: [pipe]
+        fix: [pipe, socket]
         include:
           - fix: pipe
             sha: 3c8a02fa8cb2f43d7790cff2d2cd701b0a4a512e
+          - fix: socket
+            sha: bccbf5707c5f9c3d7c0f15ee7b53b0e6b3468062
     name: ${{ matrix.fix }} (${{ matrix.image }})
     runs-on: ${{ matrix.image }}
     timeout-minutes: 358
@@ -51,12 +53,27 @@ jobs:
             fork-${{ matrix.image }}-${{ matrix.fix }}-
             fork-${{ matrix.image }}-
       - name: Red, pipe fix undone
-        if: ${{ true }}
+        if: matrix.fix == 'pipe'
         run: |
           unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK_LATEST_HOME
-          P=src/tests/streams/piping; G='FAIL|PASS|Error|expected|Expected|Executed'
-          sed -i 's/"pipe_to_abort_pending_read"/"no_pipe_to_abort_pending_read"/' $P/piping-cpp.wd-test src/tests/streams/readable-byte/readable-byte-cpp.wd-test; git diff --stat
-          bazel test $F //$P:piping-cpp@ //src/tests/streams/readable-byte:readable-byte-cpp@ 2>&1 | grep -E "$G" | head -200; git checkout src
-          echo "=== without the pipe id check"
-          sed -i 's/if (locked.id == id) return locked;/return locked;/' src/workerd/api/streams/standard.c++; git diff --stat
-          bazel test $F //$P:piping-cpp@ 2>&1 | grep -E "$G" | head -200; git checkout src
+          red() { echo "=== $1"; shift; git diff --stat; bazel test $F "$@" > ../red.log 2>&1 || true; grep -E '\[ FAIL \]|AssertionError|PASSED|FAILED|Executed|ERROR' ../red.log | cut -c1-240 | sort -u; git checkout -q src; }
+          P=src/tests/streams/piping; B=src/tests/streams/readable-byte
+          sed -i 's/"pipe_to_abort_pending_read"/"no_pipe_to_abort_pending_read"/' $P/piping-cpp.wd-test $B/readable-byte-cpp.wd-test
+          red "flag off" //$P:piping-cpp@ //$B:readable-byte-cpp@
+          sed -i 's/if (locked.id == id) return locked;/return locked;/' src/workerd/api/streams/standard.c++
+          red "no pipe id check" //$P:piping-cpp@
+      - name: Red, socket fix undone
+        if: matrix.fix == 'socket'
+        run: |
+          unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK_LATEST_HOME
+          red() { echo "=== $1"; shift; git diff --stat; bazel test $F "$@" > ../red.log 2>&1 || true; grep -E '\[ FAIL \]|AssertionError|PASSED|FAILED|Executed|ERROR' ../red.log | cut -c1-240 | sort -u; git checkout -q src; }
+          A=//src/workerd/api/tests; T="$A:connect-actor-drain-test@ $A:connect-actor-drain-test@all-compat-flags $A:connect-actor-drain-ts-test@ $A:connect-actor-drain-ts-test@all-compat-flags //src/tests/streams/sockets:sockets-cpp@ //src/tests/streams/sockets:sockets-cpp@all-compat-flags //src/tests/streams/sockets:sockets-ts@"
+          sed -i 's/return self->writable.forceClose(js);/return js.resolvedPromise();/' src/workerd/api/sockets.c++
+          red "close() does not wait" $T
+          perl -0pi -e 's/  KJ_IF_SOME\(closing, maybeClosePromise\) \{\n    return closing.whenResolved\(js\);\n  \}\n  return close\(js\);/  return close(js);/' src/workerd/api/streams/internal.c++
+          red "queued close not joined" $T
+      - name: Release probes on the same machine
+        if: matrix.fix == 'socket'
+        run: |
+          mkdir ../rel && cd ../rel && curl -sL https://registry.npmjs.org/@cloudflare/workerd-linux-arm64/-/workerd-linux-arm64-1.20261217.1.tgz | tar xz && ls package/bin && ./package/bin/workerd --version
+          timeout 200 bash ../kit/probe-kit/run.sh "$PWD/package/bin/workerd"
