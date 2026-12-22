@@ -610,6 +610,11 @@ class ReadableStreamController {
     virtual void error(jsg::Lock& js, jsg::JsValue reason) = 0;
     virtual kj::Maybe<kj::Promise<void>> tryPumpTo(kj::Ptr<WritableStreamSink> sink, bool end) = 0;
     virtual jsg::Promise<ReadResult> read(jsg::Lock& js) = 0;
+
+    // Rejects the pending read() so that the source keeps its next chunk. Returns false, and leaves
+    // the read pending, if the source can't give up a read without erroring.
+    virtual bool tryCancelRead(jsg::Lock& js) = 0;
+
     virtual kj::Ptr<PipeController> getPtr() = 0;
   };
 
@@ -1107,6 +1112,19 @@ jsg::Promise<T> rejectedMaybeHandledPromise(jsg::Lock& js, jsg::JsValue reason, 
   }
   prp.resolver.reject(js, reason);
   return kj::mv(prp.promise);
+}
+
+// Calls `onAbort` when the pipe's signal aborts, unless the returned handle is dropped first. The
+// call is a microtask of the IoContext that started the pipe, whichever one triggers the abort, so
+// it may use the pipe's I/O objects and never runs inside a source's or sink's callback.
+template <typename Func>
+kj::Own<void> onPipeAbort(jsg::Lock& js, AbortSignal& signal, Func&& onAbort) {
+  if (signal.getAborted(js)) return kj::Own<void>();
+  auto prp = js.newPromiseAndResolver<void>();
+  prp.promise.then(js, kj::fwd<Func>(onAbort));
+  return signal.addAbortAlgorithm(js,
+      JSG_VISITABLE_LAMBDA((resolver = kj::mv(prp.resolver)), (resolver),
+          (jsg::Lock& js) { resolver.resolve(js); }));
 }
 
 // Captures the current context's identity for stream objects without retaining a reference that

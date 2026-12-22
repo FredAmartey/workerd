@@ -59,3 +59,12 @@ wd_test(
     data = piping_suite_srcs,
     generate_all_compat_flags_variant = False,
 )
+
+# The main C++ cell's flags but pipe_to_abort_pending_read, as above.
+wd_test(
+    size = "large",
+    src = "piping-cpp-legacy-abort.wd-test",
+    all_autogates_variant_excludes = ["ts-web-streams"],
+    data = piping_suite_srcs,
+    generate_all_compat_flags_variant = False,
+)

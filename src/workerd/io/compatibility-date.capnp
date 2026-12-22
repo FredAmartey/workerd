@@ -1990,4 +1990,18 @@ struct CompatibilityFlags @0x8f8c1b68151b6cef {
   # Uint8Array reads and BufferSource writes, with one chunk per packet.
   # Temporary rollout flag for this additive API. At general availability, remove its checks
   # and rename the field obsolete instead of assigning a compatibility enable date.
+
+  pipeToAbortPendingRead @220 :Bool
+      $compatEnableFlag("pipe_to_abort_pending_read")
+      $compatDisableFlag("no_pipe_to_abort_pending_read")
+      $compatEnableDate("2027-02-02");
+  # Aborting the signal passed to pipeTo() or pipeThrough() ends a pipe that is waiting for its
+  # source to produce data: the source is canceled, the destination is aborted, both are unlocked
+  # and the pipe promise rejects, as the Streams spec requires. Previously, the pipe only noticed
+  # the signal once the source produced a chunk, closed or errored, so the abort of a pipe from an
+  # idle source did nothing and left both streams locked.
+  #
+  # With preventCancel, the next chunk stays in a JavaScript-backed source instead of being dropped.
+  # A native source, such as a request body, can't give up a read without erroring, so with
+  # preventCancel a pipe from one to a JavaScript-backed destination still waits for that read.
 }

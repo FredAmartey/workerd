@@ -17,6 +17,9 @@ using PipingModules = import "piping-modules.capnp";
 # - pipe_to_backward_propagation: the destination's errors and closure
 #   reject the pipe (ledger #4, #7); unflagged side guarded by
 #   piping-cpp-legacy-backward.wd-test.
+# - pipe_to_abort_pending_read: an abort ends a pipe that waits on a read
+#   (ledger #15); unflagged side guarded by
+#   piping-cpp-legacy-abort.wd-test.
 const unitTests :Workerd.Config = (
   services = [
     ( name = "streams-piping-cpp",
@@ -32,6 +35,7 @@ const unitTests :Workerd.Config = (
           "fixup-transform-stream-backpressure",
           "writable_stream_spec_compliant_writer",
           "pipe_to_backward_propagation",
+          "pipe_to_abort_pending_read",
         ],
         bindings = [
           (name = "USING_TS_IMPL", json = "false"),

@@ -31,8 +31,7 @@ function transforms(count) {
 // of length 2 logs no second warning, one of length 6 closed by an aborted
 // pipe logs none, cycles of lengths 11 and 12 log one between them, and
 // the chains that are not cycles log none. The warnings are logged as the pipes start, so the pipes are
-// not awaited: under C++, a pipe aborted while it waits on a read can stay
-// pending (see ledger #15).
+// not awaited.
 function buildCycles() {
   const controller = new AbortController();
   const { signal } = controller;

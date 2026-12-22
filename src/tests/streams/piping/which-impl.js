@@ -19,6 +19,11 @@ export const usingTsImpl = env.USING_TS_IMPL === true;
 // this.
 export const pipeToBackwardPropagation = env.BACKWARD_PROPAGATION !== false;
 
+// True when aborting a C++ pipe that waits on a read ends it, as the spec requires, under
+// pipe_to_abort_pending_read. The C++ main cells pin the flag. piping-cpp-legacy-abort.wd-test
+// omits it and says so through its ABORT_PENDING_READ binding, as above.
+export const pipeToAbortPendingRead = env.ABORT_PENDING_READ !== false;
+
 // True in the transform-cpp-pedantic cell: the dateless opt-in pedantic_wpt
 // flag aligns the C++ finish-operation coordination (abort/close/cancel
 // races) with the spec.

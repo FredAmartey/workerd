@@ -174,6 +174,10 @@ class ReadableStreamInternalController: public ReadableStreamController, public 
 
     jsg::Promise<ReadResult> read(jsg::Lock& js) override;
 
+    bool tryCancelRead(jsg::Lock& js) override {
+      return false;
+    }
+
     kj::Ptr<PipeController> getPtr() override {
       return addPtrToThis();
     }
@@ -438,6 +442,8 @@ class WritableStreamInternalController: public WritableStreamController {
         return weakRef == nullptr;
       }
       bool checkSignal(jsg::Lock& js);
+      void abortPendingRead(jsg::Lock& js);
+      void readDone();
       jsg::Promise<void> pipeLoop(jsg::Lock& js);
       jsg::Promise<void> write(jsg::Lock& js, jsg::JsValue value);
       void releaseSource(jsg::Lock& js, kj::Maybe<jsg::JsValue> maybeError = kj::none);
@@ -465,6 +471,12 @@ class WritableStreamInternalController: public WritableStreamController {
     Flags flags{};
     kj::Maybe<jsg::Ref<AbortSignal>> maybeSignal;
     kj::Maybe<jsg::JsRef<jsg::JsValue>> capturedSourceError;
+
+    // True while pipeLoop() waits on a read from the source.
+    bool reading = false;
+
+    // Keeps abortPendingRead() registered with maybeSignal.
+    kj::Own<void> abortRegistration;
 
     // NOLINTNEXTLINE(custom-multiple-bool-args)
     Pipe(WritableStreamInternalController& parent,
@@ -503,6 +515,7 @@ class WritableStreamInternalController: public WritableStreamController {
 
     void releaseSource(jsg::Lock& js, kj::Maybe<jsg::JsValue> maybeError = kj::none);
     bool checkSignal(jsg::Lock& js);
+    void abortPendingRead(jsg::Lock& js);
     jsg::Promise<void> pipeLoop(jsg::Lock& js);
     jsg::Promise<void> write(jsg::Lock& js, jsg::JsValue value);
     bool isSourceReleased() const {
