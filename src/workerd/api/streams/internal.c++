@@ -1493,6 +1493,7 @@ jsg::Promise<void> WritableStreamInternalController::closeImpl(jsg::Lock& js, bo
       if (markAsHandled) {
         prp.promise.markAsHandled(js);
       }
+      maybeClosePromise = prp.promise.whenResolved(js);
       queue.push_back(
           WriteEvent{.outputLock = IoContext::current().waitForOutputLocksIfNecessaryIoOwn(),
             .event = Close{.promise = kj::mv(prp.resolver)}});
@@ -1525,6 +1526,13 @@ jsg::Promise<void> WritableStreamInternalController::close(jsg::Lock& js, bool m
   } else {
     return closeImpl(js, markAsHandled);
   }
+}
+
+jsg::Promise<void> WritableStreamInternalController::closeForTeardown(jsg::Lock& js) {
+  KJ_IF_SOME(closing, maybeClosePromise) {
+    return closing.whenResolved(js);
+  }
+  return close(js);
 }
 
 jsg::Promise<void> WritableStreamInternalController::flush(jsg::Lock& js, bool markAsHandled) {
@@ -2959,7 +2967,7 @@ void WritableStreamInternalController::visitForGc(jsg::GcVisitor& visitor) {
   KJ_IF_SOME(locked, writeState.tryGetUnsafe<WriterLocked>()) {
     visitor.visit(locked);
   }
-  visitor.visit(maybeClosureWaitable, maybePendingAbort);
+  visitor.visit(maybeClosureWaitable, maybeClosePromise, maybePendingAbort);
 }
 
 void ReadableStreamInternalController::visitForGc(jsg::GcVisitor& visitor) {
@@ -3183,6 +3191,7 @@ void WritableStreamInternalController::jsgGetMemoryInfo(jsg::MemoryTracker& trac
   }
   tracker.trackField("pendingAbort", maybePendingAbort);
   tracker.trackField("maybeClosureWaitable", maybeClosureWaitable);
+  tracker.trackField("maybeClosePromise", maybeClosePromise);
 
   for (auto& event: queue) {
     tracker.trackField("event", event);

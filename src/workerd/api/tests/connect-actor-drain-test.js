@@ -183,6 +183,47 @@ const CASES = {
     assert.strictEqual(await waitForSinkReceived(), PAYLOAD_SIZE);
   },
 
+  // The client closes the socket itself after reading to EOF. The EOF has already queued a close of
+  // the client's write side, which close() must wait for rather than abort: nothing failed, so
+  // `closed` resolves.
+  async 'explicit-close-at-eof'(env) {
+    const socket = env.GREETER.connect('db.example:5432');
+    assert.strictEqual(await readAll(socket), 'hello');
+    await socket.close();
+    await socket.closed;
+  },
+
+  // The same with a write still queued ahead of the EOF's close: the server must still read every
+  // byte.
+  async 'explicit-close-with-pending-write-at-eof'(env) {
+    sinkReceived = null;
+    const socket = env.SINK.connect('db.example:5432');
+    const written = socket.writable
+      .getWriter()
+      .write(new Uint8Array(PAYLOAD_SIZE));
+    assert.strictEqual(await readAll(socket), '');
+    await socket.close();
+    await socket.closed;
+    await written;
+    assert.strictEqual(await waitForSinkReceived(), PAYLOAD_SIZE);
+  },
+
+  // The client's own write and writable close are still queued when it closes the socket, before
+  // any EOF. Both must complete.
+  async 'explicit-close-with-pending-writable-close'(env) {
+    sinkReceived = null;
+    const socket = env.SINK.connect('db.example:5432');
+    const writer = socket.writable.getWriter();
+    const written = Promise.all([
+      writer.write(new Uint8Array(PAYLOAD_SIZE)),
+      writer.close(),
+    ]);
+    await socket.close();
+    await socket.closed;
+    await written;
+    assert.strictEqual(await waitForSinkReceived(), PAYLOAD_SIZE);
+  },
+
   // The server's connect handler throws. The socket may open before the handler runs, so read
   // until the failure or EOF shows up.
   async 'handler-throws'(env) {
