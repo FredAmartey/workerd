@@ -2361,7 +2361,8 @@ jsg::Promise<void> WritableStreamInternalController::writeLoopAfterFrontOutputLo
                   ioContext.addFunctor([pipeState = request->getState()](jsg::Lock& js) mutable {
                 pipeState->abortPendingRead(js);
               }));
-            }
+            } else {
+            }  // Trailing else() to squash compiler warning
           }
           return handlePromise(js, request->pipeLoop(js));
         }

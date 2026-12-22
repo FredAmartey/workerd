@@ -469,7 +469,7 @@ jsg::Promise<ReadResult> ReadableLockImpl<Controller>::PipeLocked::read(jsg::Loc
 
 template <typename Controller>
 bool ReadableLockImpl<Controller>::PipeLocked::tryCancelRead(jsg::Lock& js) {
-  cancelPendingReads(js, *inner, js.typeError("This pipe has been aborted."_kj));
+  cancelPendingReads(js, inner.asRef(), js.typeError("This pipe has been aborted."_kj));
   return true;
 }
 
